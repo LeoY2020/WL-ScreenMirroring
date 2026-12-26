@@ -1,0 +1,19 @@
+[package]
+name = "wl-desktop"
+description = "WL Screen Mirroring desktop application (Windows)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wl-core = { workspace = true }
+wl-capture = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }

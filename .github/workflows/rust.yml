@@ -24,7 +24,7 @@ jobs:
         id: toolchain
       - uses: Swatinem/rust-cache@v2
       - name: Unit tests
-        run: cargo test --workspace --all-targets
+        run: cargo test
       - name: Protocol loopback self test
         run: cargo run --release -p wl-cli -- selftest
 
@@ -39,9 +39,37 @@ jobs:
           git clone --depth 1 ("https://x-access-token:{0}@github.com/{1}.git" -f $env:GITHUB_TOKEN, $env:GITHUB_REPOSITORY) .
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --workspace
+      - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
           name: wl-cli-windows
           path: target/release/wl-cli.exe
+          if-no-files-found: error
+
+  build-desktop:
+    name: build desktop app (Tauri)
+    runs-on: windows-latest
+    needs: test-windows
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        run: |
+          git clone --depth 1 ("https://x-access-token:{0}@github.com/{1}.git" -f $env:GITHUB_TOKEN, $env:GITHUB_REPOSITORY) .
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install frontend dependencies
+        working-directory: apps/desktop/ui
+        run: npm install
+      - name: Build frontend
+        working-directory: apps/desktop/ui
+        run: npm run build
+      - name: Build desktop binary
+        run: cargo build --release -p wl-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wl-desktop-windows
+          path: target/release/wl-desktop.exe
           if-no-files-found: error

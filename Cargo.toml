@@ -7,6 +7,16 @@ members = [
     "crates/wl-render",
     "crates/wl-core",
     "crates/wl-cli",
+    "apps/desktop/src-tauri",
+]
+default-members = [
+    "crates/wl-proto",
+    "crates/wl-net",
+    "crates/wl-media",
+    "crates/wl-capture",
+    "crates/wl-render",
+    "crates/wl-core",
+    "crates/wl-cli",
 ]
 resolver = "2"
 
