@@ -29,6 +29,7 @@
 | 配置属性 → 驱动程序设置 → 常规 | UMDF Version = **2.25**（与 INF 的 `$UMDFVERSION$` 一致，由 StampInf 替换） |
 | C/C++ → 预处理器 | 追加 `UMDF_DRIVER;_ATL_NO_WIN_SUPPORT;IDDCX_VERSION_MAJOR=1;IDDCX_VERSION_MINOR=4;IDDCX_MINIMUM_VERSION_REQUIRED=4` |
 | C/C++ → 语言 | C++ 标准 = **ISO C++17**（`Edid.h` 用了 `constexpr`/`inline`） |
+| C/C++ → 命令行 | 追加 `/utf-8`（源文件是 UTF-8，中文注释在 GBK 代码页下会报 C4819 并按错误编码解析） |
 | 链接器 → 输入 → 附加依赖项 | 追加 `OneCoreUAP.lib;avrt.lib` |
 | 链接器 → 输入 → 附加依赖项 | 追加 `IddCxStub.lib`（WDK 里 IddCx 的导入库；旧文档里写作 `IddCx.lib`） |
 | 链接器 → 系统 → 子系统 | Windows |
@@ -40,6 +41,8 @@
 - `IddCxStub.lib` 提供 `IddCx*` 系列函数，实际实现由系统里的 `IddCx.dll` 扩展提供，
   所以**不要**把 `IddCx.dll` 拷进驱动包。
 - INF 里的 `UmdfExtensions = IddCx0104` 必须与 `IDDCX_VERSION_MINOR=4` 一致。
+- `IddDriver.inf` 以 UTF-8 保存（中文注释）。如果本机 `inf2cat` 报编码错误，
+  把该文件另存为 **UTF-16LE**（Windows INF 的标准 Unicode 形式）即可。
 
 ## 3. 构建
 
