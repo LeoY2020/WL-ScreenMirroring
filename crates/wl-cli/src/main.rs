@@ -1,0 +1,181 @@
+//! Headless tool used by CI and by developers to validate the protocol stack
+//! without a GPU or a second machine.
+//!
+//! * `wl-cli selftest` runs a full handshake plus a media/control burst over the
+//!   loopback interface and verifies the results.
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use wl_net::session::{NetEvent, SessionConfig};
+use wl_net::{perform_handshake, HandshakeConfig, NetSession, PacketIo};
+use wl_proto::control::{quality_preset, ControlMessage, VideoConfig};
+use wl_proto::handshake::caps;
+use wl_proto::media::MediaStream;
+use wl_proto::Identity;
+
+struct ReceiverReport {
+    peer_name: String,
+    sas: String,
+    controls: Vec<ControlMessage>,
+    frames: Vec<(u32, Vec<u8>)>,
+    inputs: usize,
+    stop_reason: Option<String>,
+}
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let cmd = std::env::args().nth(1).unwrap_or_default();
+    match cmd.as_str() {
+        "selftest" => selftest(),
+        "version" | "--version" | "-V" => {
+            println!("wl-cli {} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
+            Ok(())
+        }
+        other => {
+            eprintln!("未知命令: {other:?}");
+            eprintln!("用法: wl-cli selftest | wl-cli version");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn selftest() -> Result<()> {
+    let started = Instant::now();
+    let receiver_io = PacketIo::bind("127.0.0.1:0").context("bind receiver")?;
+    let receiver_addr = receiver_io.local_addr()?;
+    println!("回环地址: {receiver_addr}");
+
+    let receiver_identity = Identity::generate();
+    let sender_identity = Identity::generate();
+
+    let (tx, rx) = mpsc::channel::<Result<ReceiverReport>>();
+
+    let receiver_thread = thread::spawn(move || {
+        let cfg = HandshakeConfig {
+            role: wl_proto::handshake::role::RECEIVER,
+            caps: caps::HARDWARE_H264 | caps::WINDOW_MODE | caps::INPUT_INJECTION,
+            device_name: "显示端（自检）".into(),
+            preferred_transport: 0,
+            timeout: Duration::from_secs(10),
+            trusted_peers: Vec::new(),
+        };
+        let result = (|| -> Result<ReceiverReport> {
+            let hs = perform_handshake(receiver_io, &receiver_identity, &cfg, &|peer| {
+                println!("[显示端] 配对请求来自 {:?}，配对码 {}", peer.name, peer.sas);
+                true
+            })?;
+            let mut session = NetSession::new(hs.io, hs.keys, hs.session, SessionConfig::default());
+            let mut controls = Vec::new();
+            let mut frames = Vec::new();
+            let mut inputs = 0usize;
+            let mut stop_reason = None;
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < deadline {
+                for ev in session.poll()? {
+                    match ev {
+                        NetEvent::Control(ControlMessage::Stop { reason }) => {
+                            stop_reason = Some(reason);
+                        }
+                        NetEvent::Control(m) => {
+                            println!("[显示端] 收到控制消息: {m:?}");
+                            controls.push(m);
+                        }
+                        NetEvent::Video(f) => frames.push((f.frame_id, f.data)),
+                        NetEvent::Audio(_) => {}
+                        NetEvent::Input(ev) => {
+                            println!("[显示端] 收到输入事件: {ev:?}");
+                            inputs += 1;
+                        }
+                        NetEvent::Feedback(_) => {}
+                    }
+                }
+                session.tick()?;
+                if stop_reason.is_some() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Ok(ReceiverReport {
+                peer_name: hs.peer.name.clone(),
+                sas: hs.peer.sas.clone(),
+                controls,
+                frames,
+                inputs,
+                stop_reason,
+            })
+        })();
+        let _ = tx.send(result);
+    });
+
+    thread::sleep(Duration::from_millis(30));
+
+    let sender_io = PacketIo::bind("127.0.0.1:0")?;
+    sender_io.set_peer(receiver_addr);
+    let cfg = HandshakeConfig {
+        role: wl_proto::handshake::role::SENDER,
+        caps: caps::HARDWARE_H264 | caps::WINDOW_MODE | caps::INPUT_INJECTION,
+        device_name: "投屏端（自检）".into(),
+        preferred_transport: 0,
+        timeout: Duration::from_secs(10),
+        trusted_peers: Vec::new(),
+    };
+    let hs = perform_handshake(sender_io, &sender_identity, &cfg, &|_| true)?;
+    println!("[投屏端] 与 {} 建立会话，配对码 {}", hs.peer.name, hs.peer.sas);
+    let mut session = NetSession::new(hs.io, hs.keys, hs.session, SessionConfig::default());
+
+    let mut payloads = Vec::new();
+    session.send_control(ControlMessage::VideoConfig(VideoConfig::for_preset(quality_preset::SHARP)))?;
+    session.send_control(ControlMessage::ReverseControl { enabled: true })?;
+    for (i, size) in [1_500usize, 12_000, 90_000, 240_000, 400_000].iter().enumerate() {
+        let data: Vec<u8> = (0..*size).map(|b| (b as u8).wrapping_mul(31).wrapping_add(i as u8)).collect();
+        session.send_frame(MediaStream::Video, 0, i == 0, &data)?;
+        payloads.push(data);
+        thread::sleep(Duration::from_millis(2));
+    }
+    // Let the receiver drain the burst, then send a few input events back-to-front.
+    thread::sleep(Duration::from_millis(120));
+    session.send_control(ControlMessage::Stats(Default::default()))?;
+    session.send_control(ControlMessage::Stop { reason: "自检结束".into() })?;
+
+    let report = rx
+        .recv_timeout(Duration::from_secs(15))
+        .context("等待显示端报告超时")?
+        .context("显示端失败")?;
+    receiver_thread.join().ok();
+
+    if report.peer_name != "投屏端（自检）" {
+        bail!("显示端看到的设备名不对: {}", report.peer_name);
+    }
+    if report.sas != hs.peer.sas {
+        bail!("两端配对码不一致: {} vs {}", report.sas, hs.peer.sas);
+    }
+    if report.controls.len() < 4 {
+        bail!("控制消息丢失，只收到 {} 条", report.controls.len());
+    }
+    if report.frames.len() != payloads.len() {
+        bail!("帧数量不匹配: {} != {}", report.frames.len(), payloads.len());
+    }
+    for (i, (_, data)) in report.frames.iter().enumerate() {
+        if data != &payloads[i] {
+            bail!("第 {i} 帧内容校验失败");
+        }
+    }
+    if report.inputs != 0 {
+        bail!("不该收到输入事件");
+    }
+    if report.stop_reason.as_deref() != Some("自检结束") {
+        bail!("结束原因异常: {:?}", report.stop_reason);
+    }
+    let stats = session.stats();
+    println!(
+        "自检通过：{} 帧、{} 条控制消息、耗时 {:?}、RTT {} ms",
+        report.frames.len(),
+        report.controls.len(),
+        started.elapsed(),
+        stats.rtt_ms
+    );
+    Ok(())
+}

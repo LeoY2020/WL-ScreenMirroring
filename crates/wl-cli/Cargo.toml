@@ -1,0 +1,17 @@
+[package]
+name = "wl-cli"
+description = "Headless command line tool: loopback self test, host and viewer modes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "wl-cli"
+path = "src/main.rs"
+
+[dependencies]
+wl-proto = { workspace = true }
+wl-net = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }

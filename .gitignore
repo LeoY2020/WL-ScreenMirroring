@@ -1,0 +1,28 @@
+# Rust
+/target
+**/target
+**/*.rs.bk
+
+# Node / Tauri
+node_modules
+apps/desktop/ui/dist
+apps/desktop/src-tauri/gen
+
+# macOS
+macos/.build
+macos/build
+*.xcuserstate
+xcuserdata/
+DerivedData/
+
+# Driver
+driver/idd/obj
+driver/idd/bin
+*.sys
+*.inf.bak
+
+# IDE / OS
+.vs/
+.idea/
+.DS_Store
+Thumbs.db

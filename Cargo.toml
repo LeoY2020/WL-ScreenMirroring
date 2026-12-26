@@ -1,0 +1,28 @@
+[workspace]
+members = [
+    "crates/wl-proto",
+    "crates/wl-net",
+    "crates/wl-cli",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+license = "MIT"
+
+[workspace.dependencies]
+wl-proto = { path = "crates/wl-proto" }
+wl-net = { path = "crates/wl-net" }
+wl-media = { path = "crates/wl-media" }
+wl-capture = { path = "crates/wl-capture" }
+wl-render = { path = "crates/wl-render" }
+wl-core = { path = "crates/wl-core" }
+
+anyhow = "1"
+thiserror = "2"
+log = "0.4"
+env_logger = "0.11"
+parking_lot = "0.12"
+rand = "0.8"
