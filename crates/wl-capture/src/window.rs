@@ -11,11 +11,11 @@ use std::mem::size_of;
 use std::ptr;
 
 use anyhow::{anyhow, bail, Context, Result};
-use windows::core::{Interface, PCWSTR};
+use windows::core::ComInterface;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, TRUE};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
     SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -233,7 +233,6 @@ impl WindowCapture {
 impl Drop for WindowCapture {
     fn drop(&mut self) {
         unsafe {
-            let _ = GetDIBits(self.mem_dc, self.bitmap, 0, 0, None, None, DIB_RGB_COLORS);
             SelectObject(self.mem_dc, self.old);
             let _ = DeleteObject(self.bitmap);
             let _ = DeleteDC(self.mem_dc);

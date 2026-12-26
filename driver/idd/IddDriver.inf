@@ -1,0 +1,91 @@
+; =============================================================================
+; IddDriver.inf
+;
+; WL-ScreenMirroring 的 IddCx 用户态虚拟显示驱动安装脚本。
+; 安装后系统会多出一块 1920x1080@60 的“外接显示器”（扩展显示器模式），
+; 之后的画面采集由用户态程序通过 DXGI 桌面复制完成。
+;
+; 设备是 Root 枚举的（没有真实硬件），因此安装方式不是“插上即装”，
+; 而是先用 devcon / devgen 按硬件 ID 创建设备节点，详见 vcxproj.notes.md。
+; =============================================================================
+
+[Version]
+Signature = "$Windows NT$"
+Class = Display
+ClassGuid = {4d36e968-e325-11ce-bfc1-08002be10318}
+ClassVer = 2.0
+Provider = %ProviderName%
+CatalogFile = IddDriver.cat
+DriverVer = 12/26/2026,1.0.0.0
+PnpLockDown = 1
+
+[Manufacturer]
+%ProviderName% = WLScreenMirroring, NT$ARCH$.10.0...19041
+
+; Root 枚举：硬件 ID 必须与设备节点创建时使用的 ID 一致
+[WLScreenMirroring.NT$ARCH$.10.0...19041]
+%DeviceName% = WLScreenMirroringIdd_Install, Root\WLScreenMirroringIdd
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+IddDriver.dll = 1
+
+[DestinationDirs]
+IddDriverCopyFiles = 12,UMDF
+
+[IddDriverCopyFiles]
+IddDriver.dll
+
+; -----------------------------------------------------------------------------
+; UMDF 设备：WUDFRD 作为功能驱动，我们的 DLL 作为 UMDF 驱动服务
+; -----------------------------------------------------------------------------
+
+[WLScreenMirroringIdd_Install.NT]
+Include = WUDFRD.inf
+Needs = WUDFRD.NT
+CopyFiles = IddDriverCopyFiles
+
+[WLScreenMirroringIdd_Install.NT.hw]
+Include = WUDFRD.inf
+Needs = WUDFRD.NT.HW
+AddReg = WLScreenMirroringIdd_HardwareSettings
+
+[WLScreenMirroringIdd_HardwareSettings]
+; IddCx 由内核侧的 IndirectKmd 过滤器接管，必须挂在 UMDF 设备栈上，否则不会出现显示器
+HKR,, "UpperFilters", %REG_MULTI_SZ%, "IndirectKmd"
+; 独立的 UMDF 宿主进程组：显示驱动崩溃时不连累其它 UMDF 驱动
+HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "WLScreenMirroringIddGroup"
+
+[WLScreenMirroringIdd_Install.NT.Services]
+Include = WUDFRD.inf
+Needs = WUDFRD.NT.Services
+
+[WLScreenMirroringIdd_Install.NT.Wdf]
+UmdfService = IddDriver, IddDriver_Install
+UmdfServiceOrder = IddDriver
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+
+[IddDriver_Install]
+UmdfLibraryVersion = $UMDFVERSION$
+ServiceBinary = %12%\UMDF\IddDriver.dll
+
+; -----------------------------------------------------------------------------
+; Microsoft 签名的 IddCx 类扩展
+;
+; 这一行引用的是随 Windows 一起发布的 IddCx 扩展（%SystemRoot%\System32\drivers\IddCx.dll），
+; 驱动包既不需要、也不允许自带该二进制，这里只声明所使用的扩展版本：
+;   IddCx0100 = 1.0   IddCx0102 = 1.2   IddCx0104 = 1.4
+;   IddCx0105 = 1.5   IddCx0107 = 1.7   IddCx0110 = 1.10
+; 必须与代码中的 IDDCX_VERSION_MINOR / IDDCX_MINIMUM_VERSION_REQUIRED 对应，
+; 并且不低于目标系统实际提供的版本，否则驱动会加载失败。
+; -----------------------------------------------------------------------------
+UmdfExtensions = IddCx0104
+
+[Strings]
+ProviderName = "WL-ScreenMirroring"
+DiskName = "WL-ScreenMirroring IddCx Driver Disk"
+DeviceName = "WL-ScreenMirroring Virtual Display"
+REG_MULTI_SZ = 0x00010000
+REG_SZ = 0x00000000

@@ -71,7 +71,7 @@ pub fn inject(event: InputEvent, target: InjectTarget) -> Result<()> {
                 ki: KEYBDINPUT {
                     wVk: VIRTUAL_KEY(vk),
                     wScan: 0,
-                    dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP },
+                    dwFlags: if down { KEYBD_EVENT_FLAGS::default() } else { KEYEVENTF_KEYUP },
                     time: 0,
                     dwExtraInfo: 0,
                 },

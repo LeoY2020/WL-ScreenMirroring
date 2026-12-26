@@ -154,10 +154,12 @@ fn net_loop(
 
         let (frame_tx, frame_rx) = channel::<(Vec<u8>, bool, u32, u32)>();
         let connected = Arc::new(AtomicBool::new(true));
+        let keyframe_request = Arc::new(AtomicBool::new(false));
         let worker_settings = settings.clone();
         let worker_evt = evt.clone();
         let worker_connected = connected.clone();
         let worker_stop = stop.clone();
+        let worker_keyframe = keyframe_request.clone();
         let capture_handle = thread::Builder::new()
             .name("wl-host-capture".into())
             .spawn(move || {
@@ -167,6 +169,7 @@ fn net_loop(
                     worker_evt.clone(),
                     worker_connected,
                     worker_stop,
+                    worker_keyframe,
                 ) {
                     let _ = worker_evt.send(HostEvent::Error(format!("采集线程退出: {e}")));
                 }
@@ -222,6 +225,9 @@ fn net_loop(
                                 if let Err(e) = inject(ev, target_rect) {
                                     warn!("输入注入失败: {e}");
                                 }
+                            }
+                            wl_net::NetEvent::Control(ControlMessage::RequestKeyframe) => {
+                                keyframe_request.store(true, Ordering::SeqCst);
                             }
                             wl_net::NetEvent::Control(ControlMessage::Stop { reason }) => {
                                 let _ = evt.send(HostEvent::Disconnected { reason });
@@ -344,6 +350,7 @@ fn capture_worker(
     evt: Sender<HostEvent>,
     connected: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    keyframe_request: Arc<AtomicBool>,
 ) -> Result<()> {
     let mut encoder: Option<MfEncoder> = None;
     let mut monitor: Option<wl_capture::MonitorCapture> = None;
@@ -421,6 +428,14 @@ fn capture_worker(
         let target_nv12 = nv12.as_mut().expect("nv12 allocated above");
         target_nv12.timestamp_us = frame.timestamp_us;
         bgra_to_nv12_cpu(bgra, w, h, stride, target_nv12);
+
+        // A forced keyframe or a bitrate change is handled by rebuilding the encoder;
+        // the first picture of a fresh encoder is always an IDR.
+        let bitrate_changed =
+            encoder.as_ref().map(|e| e.config().bitrate_kbps) != Some(settings.bitrate_kbps);
+        if keyframe_request.swap(false, Ordering::SeqCst) || bitrate_changed {
+            encoder = None;
+        }
 
         if encoder.is_none() {
             let cfg = EncoderConfig {

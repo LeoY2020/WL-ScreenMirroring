@@ -10,10 +10,10 @@ use std::ptr;
 
 use anyhow::{anyhow, bail, Context, Result};
 use log::{debug, info, warn};
-use windows::core::{Interface, GUID, VARIANT};
+use windows::core::{ComInterface, GUID};
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFMediaBuffer, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
-    ICodecAPI, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
+    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
     MFSetAttributeRatio, MFSetAttributeSize, MFTEnumEx, MFT_CATEGORY_VIDEO_ENCODER,
     MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
     MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
@@ -24,9 +24,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT,
     MF_E_TRANSFORM_STREAM_CHANGE, MF_EVENT_FLAG_NO_WAIT, MF_LOW_LATENCY, MF_VERSION,
     MFSTARTUP_LITE, MFSTARTUP_NOSOCKET, MFStartup, MFShutdown,
-    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, MF_TRANSFORM_ASYNC_UNLOCK,
-    MFSampleExtension_CleanPoint,
+    MF_TRANSFORM_ASYNC_UNLOCK, MFSampleExtension_CleanPoint,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -44,8 +42,6 @@ const OUTPUT_PROVIDES_SAMPLES: u32 = 0x0000_0100;
 const INTERLACE_PROGRESSIVE: u32 = 2;
 /// `eAVEncH264VProfile_Main`.
 const H264_PROFILE_MAIN: u32 = 77;
-/// `eAVEncCommonRateControlMode_CBR`.
-const RC_MODE_CBR: u32 = 0;
 /// Async MFT event ids (`METransform*`).
 const METRANSFORM_NEED_INPUT: u32 = 601;
 const METRANSFORM_HAVE_OUTPUT: u32 = 602;
@@ -70,7 +66,6 @@ fn mf_shutdown() {
 pub struct MfEncoder {
     transform: IMFTransform,
     events: Option<IMFMediaEventGenerator>,
-    api: ICodecAPI,
     cfg: EncoderConfig,
     async_mft: bool,
     provides_samples: bool,
@@ -106,14 +101,6 @@ impl MfEncoder {
             configure_encoder_types(&transform, &cfg)?;
         }
 
-        let api: ICodecAPI = transform.cast().context("ICodecAPI")?;
-        unsafe {
-            let _ = api.SetValue(&CODECAPI_AVEncCommonRateControlMode, &VARIANT::from(RC_MODE_CBR));
-            let _ =
-                api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(cfg.bitrate_kbps * 1000));
-            let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(u32::from(cfg.low_latency)));
-        }
-
         let info = unsafe { transform.GetOutputStreamInfo(0) }.context("GetOutputStreamInfo")?;
         let provides_samples = info.dwFlags & OUTPUT_PROVIDES_SAMPLES != 0;
         let output_buffer_size = info.cbSize.max(cfg.width * cfg.height * 2).max(256 * 1024);
@@ -123,7 +110,6 @@ impl MfEncoder {
         let mut enc = Self {
             transform,
             events,
-            api,
             cfg,
             async_mft,
             provides_samples,
@@ -142,18 +128,11 @@ impl MfEncoder {
         }
     }
 
-    /// Force the next encoded frame to be an IDR.
-    pub fn request_keyframe(&mut self) {
-        unsafe {
-            let _ = self.api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
-        }
-    }
-
+    /// Rate control changes and forced keyframes are applied by recreating the MFT;
+    /// the caller drops this encoder and builds a new one (the first frame of a fresh
+    /// encoder is always an IDR).
     pub fn set_bitrate(&mut self, kbps: u32) {
         self.cfg.bitrate_kbps = kbps;
-        unsafe {
-            let _ = self.api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(kbps * 1000));
-        }
     }
 
     pub fn config(&self) -> &EncoderConfig {
@@ -353,8 +332,8 @@ unsafe fn create_hardware_mft(cfg: &EncoderConfig) -> Result<Option<IMFTransform
     MFTEnumEx(
         &MFT_CATEGORY_VIDEO_ENCODER,
         flags,
-        Some(&input_info),
-        Some(&output_info),
+        Some(&input_info as *const MFT_REGISTER_TYPE_INFO),
+        Some(&output_info as *const MFT_REGISTER_TYPE_INFO),
         &mut activates,
         &mut count,
     )
