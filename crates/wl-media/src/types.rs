@@ -119,9 +119,8 @@ pub fn bgra_to_nv12_cpu(
     let h = height as usize;
     out.stride_y = width;
     out.stride_uv = width;
-    let y_plane = &mut out.data[..w * h];
-    let uv_start = w * h;
-    let uv_plane = &mut out.data[uv_start..uv_start + w * (h / 2)];
+    let (y_plane, uv_plane) = out.data.split_at_mut(w * h);
+    let uv_plane = &mut uv_plane[..w * (h / 2)];
     for row in 0..h {
         let src = &bgra[row * stride as usize..row * stride as usize + w * 4];
         let dst = &mut y_plane[row * w..row * w + w];

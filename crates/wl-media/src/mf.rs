@@ -114,10 +114,7 @@ impl MfEncoder {
             let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(u32::from(cfg.low_latency)));
         }
 
-        let mut info = MFT_OUTPUT_STREAM_INFO::default();
-        unsafe {
-            transform.GetOutputStreamInfo(0, &mut info).context("GetOutputStreamInfo")?;
-        }
+        let info = unsafe { transform.GetOutputStreamInfo(0) }.context("GetOutputStreamInfo")?;
         let provides_samples = info.dwFlags & OUTPUT_PROVIDES_SAMPLES != 0;
         let output_buffer_size = info.cbSize.max(cfg.width * cfg.height * 2).max(256 * 1024);
 
@@ -252,9 +249,9 @@ impl MfEncoder {
             dwStatus: 0,
             pEvents: std::mem::ManuallyDrop::new(None),
         };
-        let owned;
+        let mut owned: Option<IMFSample> = None;
         if !self.provides_samples {
-            owned = Some(unsafe { output_sample(self.output_buffer_size)? });
+            let s = unsafe { output_sample(self.output_buffer_size)? }; owned = Some(s.clone());
             buffer.pSample = std::mem::ManuallyDrop::new(owned.clone());
         }
         let mut status = 0u32;
@@ -429,10 +426,7 @@ impl MfDecoder {
         mf_startup()?;
         let transform: IMFTransform = unsafe { CoCreateInstance(&CLSID_H264_DECODER, None, CLSCTX_INPROC_SERVER) }
             .context("创建 H.264 解码器 MFT")?;
-        let mut info = MFT_OUTPUT_STREAM_INFO::default();
-        unsafe {
-            transform.GetOutputStreamInfo(0, &mut info).context("GetOutputStreamInfo")?;
-        }
+        let info = unsafe { transform.GetOutputStreamInfo(0) }.context("GetOutputStreamInfo")?;
         let mut dec = Self {
             transform,
             width,
@@ -505,9 +499,9 @@ impl MfDecoder {
                 dwStatus: 0,
                 pEvents: std::mem::ManuallyDrop::new(None),
             };
-            let owned;
+            let mut owned: Option<IMFSample> = None;
             if !self.provides_samples {
-                owned = Some(unsafe { output_sample(self.output_buffer_size)? });
+                let s = unsafe { output_sample(self.output_buffer_size)? }; owned = Some(s.clone());
                 buffer.pSample = std::mem::ManuallyDrop::new(owned.clone());
             }
             let mut status = 0u32;
