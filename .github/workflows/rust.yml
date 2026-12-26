@@ -13,9 +13,15 @@ jobs:
   test-windows:
     name: test (windows)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses the SHA-256 object format, which `actions/checkout`
+      # cannot fetch by commit id, so we clone the branch and check the tree out.
+      - name: Checkout
+        run: |
+          git clone --depth 1 ("https://x-access-token:{0}@github.com/{1}.git" -f $env:GITHUB_TOKEN, $env:GITHUB_REPOSITORY) .
       - uses: dtolnay/rust-toolchain@stable
+        id: toolchain
       - uses: Swatinem/rust-cache@v2
       - name: Unit tests
         run: cargo test --workspace --all-targets
@@ -26,8 +32,11 @@ jobs:
     name: build (windows release)
     runs-on: windows-latest
     needs: test-windows
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        run: |
+          git clone --depth 1 ("https://x-access-token:{0}@github.com/{1}.git" -f $env:GITHUB_TOKEN, $env:GITHUB_REPOSITORY) .
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --workspace
