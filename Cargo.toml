@@ -3,6 +3,7 @@ members = [
     "crates/wl-proto",
     "crates/wl-net",
     "crates/wl-media",
+    "crates/wl-capture",
     "crates/wl-cli",
 ]
 resolver = "2"

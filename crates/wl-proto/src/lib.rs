@@ -17,7 +17,7 @@ pub use codec::{ProtocolError, Reader, Writer};
 pub use crypto::{Identity, TrafficKeys, TransportCipher};
 pub use feedback::Feedback;
 pub use header::{PacketHeader, PacketType, HEADER_LEN, MAGIC, PROTOCOL_VERSION};
-pub use media::{FecGroup, MediaChunk, MediaStream, MAX_CHUNK_PAYLOAD};
+pub use media::{FrameAssembler, MediaChunk, MediaStream, MAX_CHUNK_PAYLOAD};
 
 /// Maximum UDP payload we put on the wire (keeps us below a 1280 byte MTU).
 pub const MAX_DATAGRAM: usize = 1200;
