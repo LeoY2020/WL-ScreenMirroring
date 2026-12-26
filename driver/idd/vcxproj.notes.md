@@ -25,7 +25,9 @@
 | 位置 | 设置 |
 | --- | --- |
 | 配置属性 → 常规 | 配置类型 = **Dynamic Library (.dll)** |
+| 配置属性 → 常规 | 目标平台版本（TargetPlatformVersion）= **10.0.22621.0**（与本机 Windows SDK 一致） |
 | 配置属性 → 驱动程序设置 → 常规 | Driver Type = **UMDF**，Target Platform = **Desktop**（或 Universal） |
+| 配置属性 → 驱动程序设置 → 常规 | Target OS Version = **Windows 10 或更高**，Minimum OS Version 与 INF 里的 `10.0...19041` 对齐 |
 | 配置属性 → 驱动程序设置 → 常规 | UMDF Version = **2.25**（与 INF 的 `$UMDFVERSION$` 一致，由 StampInf 替换） |
 | C/C++ → 预处理器 | 追加 `UMDF_DRIVER;_ATL_NO_WIN_SUPPORT;IDDCX_VERSION_MAJOR=1;IDDCX_VERSION_MINOR=4;IDDCX_MINIMUM_VERSION_REQUIRED=4` |
 | C/C++ → 语言 | C++ 标准 = **ISO C++17**（`Edid.h` 用了 `constexpr`/`inline`） |
@@ -36,7 +38,8 @@
 
 说明：
 
-- 不要把入口点改成自定义符号。UMDF 2 的加载入口由 WDK 属性表决定，
+- 不要把入口点改成自定义符号。UMDF 2 的 DLL 加载入口由 WDK 属性表决定（链接时用到
+  WDK 自带的 `WdfDriverEntry` 库，属性表会自动带上，手工从空 DLL 工程起手时才需要自己加），
   `DriverEntry` 只是 WDF 层面的驱动初始化回调。
 - `IddCxStub.lib` 提供 `IddCx*` 系列函数，实际实现由系统里的 `IddCx.dll` 扩展提供，
   所以**不要**把 `IddCx.dll` 拷进驱动包。
