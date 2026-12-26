@@ -30,15 +30,87 @@ fn main() -> Result<()> {
     let cmd = std::env::args().nth(1).unwrap_or_default();
     match cmd.as_str() {
         "selftest" => selftest(),
+        "host" => run_host(),
+        "view" => run_view(),
         "version" | "--version" | "-V" => {
             println!("wl-cli {} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
             Ok(())
         }
         other => {
             eprintln!("未知命令: {other:?}");
-            eprintln!("用法: wl-cli selftest | wl-cli version");
+            eprintln!("用法: wl-cli selftest | host | view | version");
             std::process::exit(2);
         }
+    }
+}
+
+fn flag_value(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+fn run_host() -> Result<()> {
+    use wl_core::{CaptureMode, HostCommand, HostSettings, Quality};
+
+    let args: Vec<String> = std::env::args().collect();
+    let mut settings = HostSettings::default();
+    if let Some(port) = flag_value(&args, "--port") {
+        settings.listen_port = port.parse().context("--port")?;
+    }
+    if let Some(target) = flag_value(&args, "--target") {
+        settings.target_addr = Some(target);
+    }
+    if let Some(monitor) = flag_value(&args, "--monitor") {
+        settings.monitor_index = monitor.parse().context("--monitor")?;
+    }
+    if let Some(hwnd) = flag_value(&args, "--window") {
+        settings.window_hwnd = hwnd.parse().context("--window")?;
+        settings.mode = CaptureMode::Window;
+    }
+    if let Some(mode) = flag_value(&args, "--mode") {
+        settings.mode = match mode.as_str() {
+            "window" => CaptureMode::Window,
+            "extended" => CaptureMode::ExtendedDisplay,
+            _ => CaptureMode::FullDesktop,
+        };
+    }
+    if let Some(q) = flag_value(&args, "--quality") {
+        settings.quality = match q.as_str() {
+            "smooth" => Quality::Smooth,
+            "sharp" => Quality::Sharp,
+            _ => Quality::Balanced,
+        };
+    }
+    if let Some(bps) = flag_value(&args, "--bitrate") {
+        settings.bitrate_kbps = bps.parse().context("--bitrate")?;
+    }
+    settings.allow_reverse_control = args.iter().any(|a| a == "--reverse");
+
+    println!("投屏端启动：监听 {}，目标 {:?}", settings.listen_port, settings.target_addr);
+    let mut host = wl_core::Host::start(settings)?;
+    let _ = HostCommand::Stop;
+    loop {
+        if let Some(ev) = host.try_recv() {
+            println!("[投屏端] {ev:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn run_view() -> Result<()> {
+    use wl_core::{ViewSettings, Viewer};
+    let args: Vec<String> = std::env::args().collect();
+    let mut settings = ViewSettings::default();
+    settings.auto_accept = true;
+    if let Some(port) = flag_value(&args, "--port") {
+        settings.listen_port = port.parse().context("--port")?;
+    }
+    println!("显示端启动：监听 {}", settings.listen_port);
+    let mut viewer = Viewer::start(settings)?;
+    loop {
+        if let Some(ev) = viewer.try_recv() {
+            println!("[显示端] {ev:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
 

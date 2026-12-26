@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 wl-proto = { workspace = true }
 wl-net = { workspace = true }
+wl-core = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }

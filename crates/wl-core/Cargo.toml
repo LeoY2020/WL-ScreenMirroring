@@ -1,0 +1,24 @@
+[package]
+name = "wl-core"
+description = "Host (sender) and viewer (receiver) pipelines"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+log = { workspace = true }
+wl-proto = { workspace = true }
+wl-net = { workspace = true }
+wl-media = { workspace = true }
+wl-render = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+wl-capture = { workspace = true }
+windows = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_LibraryLoader",
+] }]

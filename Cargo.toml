@@ -4,6 +4,8 @@ members = [
     "crates/wl-net",
     "crates/wl-media",
     "crates/wl-capture",
+    "crates/wl-render",
+    "crates/wl-core",
     "crates/wl-cli",
 ]
 resolver = "2"
