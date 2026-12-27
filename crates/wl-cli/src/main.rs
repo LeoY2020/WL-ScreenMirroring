@@ -224,7 +224,8 @@ fn selftest() -> Result<()> {
     if report.sas != hs.peer.sas {
         bail!("两端配对码不一致: {} vs {}", report.sas, hs.peer.sas);
     }
-    if report.controls.len() < 4 {
+    // VideoConfig、ReverseControl、Stats 三条普通控制消息；Stop 单独记录在 stop_reason。
+    if report.controls.len() < 3 {
         bail!("控制消息丢失，只收到 {} 条", report.controls.len());
     }
     if report.frames.len() != payloads.len() {
