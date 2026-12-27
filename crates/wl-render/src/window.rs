@@ -12,22 +12,22 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateRoundRectRgn, DeleteDC, DeleteObject,
-    EndPaint, GetDC, ReleaseDC, SelectObject, StretchDIBits, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
+    EndPaint, GetDC, ReleaseDC, SelectObject, SetWindowRgn, StretchDIBits, UpdateWindow,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetKeyState,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     LoadCursorW, PeekMessageW, RegisterClassW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, UpdateWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW,
-    MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW, WNDCLASSW, WM_CLOSE,
-    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
-    WM_XBUTTONUP, SetWindowRgn, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WS_VISIBLE,
+    TranslateMessage, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, MSG,
+    PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW, WNDCLASSW, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 use wl_media::Nv12Frame;
@@ -155,7 +155,7 @@ impl MirrorWindow {
                 hinstance,
                 Some(&*state as *const State as *const c_void),
             );
-            if hwnd.0.is_null() {
+            if hwnd.0 == 0 {
                 bail!("CreateWindowExW 失败");
             }
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*state as *const State as isize);
@@ -250,7 +250,7 @@ impl MirrorWindow {
             let (cw, ch) = ((rect.right - rect.left).max(1), (rect.bottom - rect.top).max(1));
             let info = dib_info(frame.width, frame.height);
             let dc = GetDC(self.hwnd);
-            if !dc.0.is_null() {
+            if dc.0 != 0 {
                 StretchDIBits(
                     dc,
                     0,
@@ -347,13 +347,6 @@ unsafe fn create_dib(dc: HDC, width: u32, height: u32) -> Result<(*mut u8, HBITM
 }
 
 unsafe fn apply_round_corners(hwnd: HWND, radius: i32) {
-    let pref: i32 = DWMWCP_ROUND;
-    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_WINDOW_CORNER_PREFERENCE,
-        &pref as *const i32 as *const c_void,
-        size_of::<i32>() as u32,
-    );
     let mut rect = RECT::default();
     if GetClientRect(hwnd, &mut rect).is_ok() {
         let rgn = CreateRoundRectRgn(0, 0, rect.right + 1, rect.bottom + 1, radius, radius);

@@ -15,6 +15,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY};
 use windows::Win32::Graphics::Dxgi::{
+    DXGI_ADAPTER_DESC1, DXGI_OUTPUT_DESC, DXGI_OUTPUT_DESC1,
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput6, IDXGIResource,
     DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
 };
@@ -34,39 +35,45 @@ fn enumerate() -> Result<Vec<AdapterOutput>> {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().context("CreateDXGIFactory1")?;
         let mut result = Vec::new();
         let mut global = 0usize;
-        let mut adapter_index = 0;
+        let mut adapter_index = 0u32;
         loop {
             let adapter: IDXGIAdapter1 = match factory.EnumAdapters1(adapter_index) {
                 Ok(a) => a,
                 Err(_) => break,
             };
-            let desc = adapter.GetDesc1().unwrap_or_default();
+            let mut desc = DXGI_ADAPTER_DESC1::default();
+            adapter.GetDesc1(&mut desc).ok();
             let adapter_name = String::from_utf16_lossy(
                 &desc.Description[..desc.Description.iter().position(|c| *c == 0).unwrap_or(0)],
             );
-            let mut output_index = 0;
+            let mut output_index = 0u32;
             loop {
                 let output = match adapter.EnumOutputs(output_index) {
                     Ok(o) => o,
                     Err(_) => break,
                 };
-                let od = output.GetDesc().unwrap_or_default();
+                let mut od = DXGI_OUTPUT_DESC::default();
+                if output.GetDesc(&mut od).is_err() {
+                    output_index += 1;
+                    continue;
+                }
                 if od.AttachedToDesktop.as_bool() {
                     let width = (od.DesktopCoordinates.right - od.DesktopCoordinates.left).max(0) as u32;
                     let height = (od.DesktopCoordinates.bottom - od.DesktopCoordinates.top).max(0) as u32;
-                    let refresh = output
-                        .cast::<IDXGIOutput6>()
-                        .ok()
-                        .and_then(|o6| o6.GetDesc1().ok())
-                        .map(|d| d.MonitorFrequencyNumerator / d.MonitorFrequencyDenominator.max(1))
-                        .unwrap_or(60);
+                    let mut refresh = 60u32;
+                    if let Ok(o6) = output.cast::<IDXGIOutput6>() {
+                        let mut d1 = DXGI_OUTPUT_DESC1::default();
+                        if o6.GetDesc1(&mut d1).is_ok() {
+                            refresh = d1.MonitorFrequencyNumerator / d1.MonitorFrequencyDenominator.max(1);
+                        }
+                    }
                     let name = String::from_utf16_lossy(
                         &od.DeviceName[..od.DeviceName.iter().position(|c| *c == 0).unwrap_or(0)],
                     );
                     result.push(AdapterOutput {
-                        adapter_index,
+                        adapter_index: adapter_index as usize,
                         adapter_name: adapter_name.clone(),
-                        output_index,
+                        output_index: output_index as usize,
                         info: MonitorInfo {
                             index: global,
                             name,
