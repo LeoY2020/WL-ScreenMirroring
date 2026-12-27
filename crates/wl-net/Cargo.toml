@@ -10,3 +10,4 @@ wl-proto = { workspace = true }
 log = { workspace = true }
 anyhow = { workspace = true }
 rand = { workspace = true }
+socket2 = "0.5"

@@ -21,8 +21,11 @@ impl PacketIo {
 
     pub fn from_socket(socket: UdpSocket) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
-        // 4 MiB receive buffer: 1440p60 bursts are large.
         let _ = socket.set_broadcast(true);
+        // 4 MiB 收发缓冲：一个大帧会瞬间灌入几百个数据报，内核默认缓冲会直接丢包。
+        let sock = socket2::SockRef::from(&socket);
+        let _ = sock.set_recv_buffer_size(4 * 1024 * 1024);
+        let _ = sock.set_send_buffer_size(4 * 1024 * 1024);
         Ok(Self {
             socket,
             peer: None,

@@ -144,6 +144,7 @@ fn selftest() -> Result<()> {
             let mut frames = Vec::new();
             let mut inputs = 0usize;
             let mut stop_reason = None;
+            let mut stopped_at: Option<Instant> = None;
             let deadline = Instant::now() + Duration::from_secs(20);
             while Instant::now() < deadline {
                 for ev in session.poll()? {
@@ -165,8 +166,13 @@ fn selftest() -> Result<()> {
                     }
                 }
                 session.tick()?;
+                // 收到 Stop 后再多收 200ms，把在途的帧收完。
                 if stop_reason.is_some() {
-                    break;
+                    if stopped_at.is_none() {
+                        stopped_at = Some(Instant::now());
+                    } else if stopped_at.unwrap().elapsed() > Duration::from_millis(200) {
+                        break;
+                    }
                 }
                 thread::sleep(Duration::from_millis(1));
             }
