@@ -184,7 +184,7 @@ fn selftest() -> Result<()> {
 
     thread::sleep(Duration::from_millis(30));
 
-    let sender_io = PacketIo::bind("127.0.0.1:0")?;
+    let mut sender_io = PacketIo::bind("127.0.0.1:0")?;
     sender_io.set_peer(receiver_addr);
     let cfg = HandshakeConfig {
         role: wl_proto::handshake::role::SENDER,
