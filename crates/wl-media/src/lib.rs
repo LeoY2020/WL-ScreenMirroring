@@ -8,7 +8,7 @@ pub mod types;
 #[cfg(windows)]
 pub mod mf;
 
-pub use types::{EncodedFrame, EncoderConfig, Nv12Frame, VideoCodec};
+pub use types::{bgra_to_nv12_cpu, EncodedFrame, EncoderConfig, Nv12Frame, VideoCodec};
 
 #[cfg(windows)]
 pub use mf::{MfDecoder, MfEncoder};

@@ -104,7 +104,7 @@ fn net_loop(
 ) {
     let port = settings.listen_port;
     while !stop.load(Ordering::SeqCst) {
-        let io = match PacketIo::bind(&format!("0.0.0.0:{port}")) {
+        let mut io = match PacketIo::bind(&format!("0.0.0.0:{port}")) {
             Ok(io) => io,
             Err(e) => {
                 let _ = evt.send(HostEvent::Error(format!("绑定端口 {port} 失败: {e}")));

@@ -157,6 +157,8 @@ fn run_view(
     wl_render::window::init_dpi_awareness();
     let options = wl_render::WindowOptions {
         title: format!("{} - WL 投屏", hs.peer.name),
+        x: 120,
+        y: 120,
         width: 1280,
         height: 720,
         click_through: false,
