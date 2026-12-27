@@ -66,13 +66,20 @@ swift build -c release          # 或者用 Xcode 打开 Package.swift
 
 ## 已实现 / 待完善
 
-已实现并在 CI 中验证：协议编解码与加密、握手与配对、可靠通道、媒体分片与 FEC、NACK 修复、回环自检、Windows 采集/编码/呈现代码路径、Tauri 界面与命令。
+GitHub Actions 上已验证（`.github/workflows/rust.yml`、`macos.yml`）：
+
+- `cargo test` 全量单元测试通过（协议编解码、AEAD 与防重放、媒体分片/FEC、可靠通道）。
+- `wl-cli selftest` 回环自检通过：握手配对 → 加密控制通道 → 5 帧（含 400 KB 大帧）分片传输与重组 → 结束握手，校验配对码一致、帧内容逐字节一致。
+- Windows 全量构建（`cargo build --release`）与 Tauri 桌面应用构建（前端 Vite + Rust 后端 + 图标资源）产出 `wl-cli.exe` / `wl-desktop.exe` 工件。
+- macOS `swift build -c release`（SwiftPM）通过。
 
 需要注意的现状：
 - 全局投屏 + 窗口投屏在 Windows 上可直接工作；**扩展显示器**依赖 `driver/idd`（需 WDK 构建并安装驱动），macOS 的 `CGVirtualDisplay` 属于私有 API，系统升级可能失效。
+- 窗口投屏目前用 `PrintWindow(PW_RENDERFULLCONTENT)` 逐帧抓取，对 GPU/DirectComposition 渲染的窗口可用，但属于静态帧抓取，不受垂直同步驱动；后续可换成 Windows.Graphics.Capture（WGC）。
 - 反向操控在 Windows 端通过 `SendInput` 实现；某些需要 UIAccess 的窗口（如以管理员权限运行的程序）可能拒绝注入。
 - 蓝牙仅用于发现/配对；蓝牙链路的带宽不足以承载视频，因此视频始终走 WLAN/以太网。
 - 当前 Windows 呈现路径为 CPU NV12→BGRA + StretchDIBits，1080p60 可用；4K60 建议后续接入 D3D11 视频处理器（接口已预留）。
+- macOS 端代码已完成编译验证，真实采集/解码链路仍需在真机上做端到端联调。
 
 ## 安全说明
 
