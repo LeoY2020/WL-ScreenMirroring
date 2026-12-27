@@ -1,0 +1,23 @@
+name: macos
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    name: build (macOS, SwiftPM)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      # SHA-256 object format repository: clone by branch instead of by commit id.
+      - name: Checkout
+        run: |
+          git clone --depth 1 "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" .
+      - name: Swift version
+        run: swift --version
+      - name: Build
+        working-directory: macos
+        run: swift build -c release
