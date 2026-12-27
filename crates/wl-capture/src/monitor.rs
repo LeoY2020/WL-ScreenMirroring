@@ -65,7 +65,7 @@ fn enumerate() -> Result<Vec<AdapterOutput>> {
                     // 通过显示模式列表取最高刷新率（DXGI_OUTPUT_DESC1 不含刷新率字段）
                     let mut count = 0u32;
                     if output
-                        .GetDisplayModeList(DXGI_FORMAT_B8G8R8A8_UNORM, 0, &mut count, ptr::null_mut())
+                        .GetDisplayModeList(DXGI_FORMAT_B8G8R8A8_UNORM, 0, &mut count, None)
                         .is_ok()
                         && count > 0
                     {
@@ -75,7 +75,7 @@ fn enumerate() -> Result<Vec<AdapterOutput>> {
                                 DXGI_FORMAT_B8G8R8A8_UNORM,
                                 0,
                                 &mut count,
-                                modes.as_mut_ptr(),
+                                Some(modes.as_mut_ptr()),
                             )
                             .is_ok()
                         {

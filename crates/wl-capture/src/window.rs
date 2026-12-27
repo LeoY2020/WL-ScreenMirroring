@@ -19,9 +19,19 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClientRect, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PrintWindow,
-    GWL_EXSTYLE, PW_RENDERFULLCONTENT, WS_EX_TOOLWINDOW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+    WS_EX_TOOLWINDOW,
 };
+
+/// `PW_RENDERFULLCONTENT`：让 PrintWindow 也抓取 DirectComposition 渲染的内容。
+const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
+
+// windows crate 把 PrintWindow 放在 Win32::Storage::Xps 下，这里直接链接 user32，
+// 避免额外的 feature 依赖。
+#[link(name = "user32")]
+extern "system" {
+    fn PrintWindow(hwnd: HWND, hdcblt: HDC, nflags: u32) -> BOOL;
+}
 
 use crate::types::{BgraFrame, WindowInfo};
 
