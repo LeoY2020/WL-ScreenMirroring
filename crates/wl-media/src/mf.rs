@@ -14,7 +14,7 @@ use windows::core::{ComInterface, GUID};
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFMediaBuffer, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
     MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
-    MFSetAttributeRatio, MFSetAttributeSize, MFTEnumEx, MFT_CATEGORY_VIDEO_ENCODER,
+    MFTEnumEx, MFT_CATEGORY_VIDEO_ENCODER,
     MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
     MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_TYPE, MFT_OUTPUT_DATA_BUFFER,
@@ -47,8 +47,12 @@ const METRANSFORM_NEED_INPUT: u32 = 601;
 const METRANSFORM_HAVE_OUTPUT: u32 = 602;
 const METRANSFORM_DRAIN_COMPLETE: u32 = 603;
 
-fn mf_startup() -> Result<()> {
-    unsafe {
+/// Media Foundation packs size / frame rate attributes as `(high: u32, low: u32)`.
+fn pack_ratio(high: u32, low: u32) -> u64 {
+    ((high as u64) << 32) | low as u64
+}
+
+fn mf_startup() -> Result<()> {    unsafe {
         // The process may already have COM initialised with any apartment model.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, MFSTARTUP_LITE | MFSTARTUP_NOSOCKET).context("MFStartup")?;
@@ -330,7 +334,7 @@ unsafe fn create_hardware_mft(cfg: &EncoderConfig) -> Result<Option<IMFTransform
     let mut activates: *mut Option<IMFActivate> = ptr::null_mut();
     let mut count = 0u32;
     MFTEnumEx(
-        &MFT_CATEGORY_VIDEO_ENCODER,
+        MFT_CATEGORY_VIDEO_ENCODER,
         flags,
         Some(&input_info as *const MFT_REGISTER_TYPE_INFO),
         Some(&output_info as *const MFT_REGISTER_TYPE_INFO),
@@ -374,9 +378,9 @@ unsafe fn configure_encoder_types(transform: &IMFTransform, cfg: &EncoderConfig)
     out_type.SetUINT32(&MF_MT_AVG_BITRATE, cfg.bitrate_kbps * 1000)?;
     out_type.SetUINT32(&MF_MT_INTERLACE_MODE, INTERLACE_PROGRESSIVE)?;
     out_type.SetUINT32(&MF_MT_MPEG2_PROFILE, H264_PROFILE_MAIN)?;
-    MFSetAttributeSize(&out_type, &MF_MT_FRAME_SIZE, cfg.width, cfg.height)?;
-    MFSetAttributeRatio(&out_type, &MF_MT_FRAME_RATE, cfg.fps, 1)?;
-    MFSetAttributeRatio(&out_type, &MF_MT_PIXEL_ASPECT_RATIO, 1, 1)?;
+    out_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_ratio(cfg.width, cfg.height))?;
+    out_type.SetUINT64(&MF_MT_FRAME_RATE, pack_ratio(cfg.fps, 1))?;
+    out_type.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_ratio(1, 1))?;
     transform.SetOutputType(0, &out_type, 0).context("SetOutputType")?;
 
     let in_type: IMFMediaType = MFCreateMediaType()?;
@@ -384,8 +388,8 @@ unsafe fn configure_encoder_types(transform: &IMFTransform, cfg: &EncoderConfig)
     in_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
     in_type.SetUINT32(&MF_MT_INTERLACE_MODE, INTERLACE_PROGRESSIVE)?;
     in_type.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
-    MFSetAttributeSize(&in_type, &MF_MT_FRAME_SIZE, cfg.width, cfg.height)?;
-    MFSetAttributeRatio(&in_type, &MF_MT_FRAME_RATE, cfg.fps, 1)?;
+    in_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_ratio(cfg.width, cfg.height))?;
+    in_type.SetUINT64(&MF_MT_FRAME_RATE, pack_ratio(cfg.fps, 1))?;
     transform.SetInputType(0, &in_type, 0).context("SetInputType")?;
     Ok(())
 }
@@ -435,7 +439,7 @@ impl MfDecoder {
             in_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             in_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
             in_type.SetUINT32(&MF_MT_INTERLACE_MODE, INTERLACE_PROGRESSIVE)?;
-            MFSetAttributeSize(&in_type, &MF_MT_FRAME_SIZE, self.width, self.height)?;
+            in_type.SetUINT64(&MF_MT_FRAME_SIZE, pack_ratio(self.width, self.height))?;
             self.transform.SetInputType(0, &in_type, 0).context("解码器 SetInputType")?;
         }
         self.input_type_set = true;
