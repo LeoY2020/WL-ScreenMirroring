@@ -123,17 +123,17 @@ unsafe impl Send for WindowCapture {}
 impl WindowCapture {
     pub fn new(hwnd: u64) -> Result<Self> {
         let hwnd = HWND(hwnd as isize);
-        if hwnd.0.is_null() {
+        if hwnd.0 == 0 {
             bail!("无效的窗口句柄");
         }
         unsafe {
             let mut client = RECT::default();
-            GetClientRect(hwnd, &mut client).ok().context("GetClientRect")?;
+            GetClientRect(hwnd, &mut client).context("GetClientRect")?;
             let width = (client.right - client.left).max(1) as u32;
             let height = (client.bottom - client.top).max(1) as u32;
 
             let dc = GetDC(hwnd);
-            if dc.0.is_null() {
+            if dc.0 == 0 {
                 bail!("GetDC 失败");
             }
             let mem_dc = CreateCompatibleDC(dc);
@@ -176,7 +176,7 @@ impl WindowCapture {
                 return Ok(None);
             }
             let mut client = RECT::default();
-            GetClientRect(self.hwnd, &mut client).ok()?;
+            GetClientRect(self.hwnd, &mut client).context("GetClientRect")?;
             let width = (client.right - client.left).max(1) as u32;
             let height = (client.bottom - client.top).max(1) as u32;
             if width != self.width || height != self.height {
