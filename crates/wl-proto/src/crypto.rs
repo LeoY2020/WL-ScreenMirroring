@@ -170,25 +170,28 @@ impl TransportCipher {
 
     /// Open a record, rejecting replays and packets that are too old.
     pub fn open(&mut self, seq: u32, aad: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>> {
-        match self.max_recv_seq {
-            None => self.max_recv_seq = Some(seq),
-            Some(max) => {
-                if seq > max {
-                    let shift = seq - max;
-                    self.seen = if shift >= 64 { 0 } else { self.seen << shift };
-                    self.max_recv_seq = Some(seq);
-                } else {
-                    let back = max - seq;
-                    if back >= 64 {
-                        return Err(ProtocolError::Crypto("replay window exceeded"));
-                    }
-                    if self.seen & (1u64 << back) != 0 {
-                        return Err(ProtocolError::Crypto("replayed packet"));
-                    }
+        // 先做重放检查，解密成功后才推进窗口，避免伪造包把窗口推到高位。
+        if let Some(max) = self.max_recv_seq {
+            if seq <= max {
+                let back = max - seq;
+                if back >= 64 {
+                    return Err(ProtocolError::Crypto("replay window exceeded"));
+                }
+                if self.seen & (1u64 << back) != 0 {
+                    return Err(ProtocolError::Crypto("replayed packet"));
                 }
             }
         }
         let plain = self.recv.open(seq, aad, ciphertext)?;
+        match self.max_recv_seq {
+            None => self.max_recv_seq = Some(seq),
+            Some(max) if seq > max => {
+                let shift = seq - max;
+                self.seen = if shift >= 64 { 0 } else { self.seen << shift };
+                self.max_recv_seq = Some(seq);
+            }
+            _ => {}
+        }
         if let Some(max) = self.max_recv_seq {
             self.seen |= 1u64 << (max - seq);
         }
@@ -266,7 +269,7 @@ mod tests {
     #[test]
     fn replay_window() {
         let (a, b) = keys_pair();
-        let mut cipher = TransportCipher::new(b.recv, b.send);
+        let mut cipher = TransportCipher::new(b.send, b.recv);
         let p1 = a.send.seal(1, b"", b"one").unwrap();
         let p2 = a.send.seal(2, b"", b"two").unwrap();
         assert!(cipher.open(1, b"", &p1).is_ok());
