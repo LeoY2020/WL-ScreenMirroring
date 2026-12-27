@@ -150,14 +150,20 @@ final class H264Decoder {
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()
         ]
         var created: VTDecompressionSession?
-        let status = VTDecompressionSessionCreate(
-            allocator: kCFAllocatorDefault,
-            formatDescription: format,
-            decoderSpecification: nil,
-            imageBufferAttributes: attributes as CFDictionary,
-            outputCallback: H264Decoder.outputCallback,
-            decompressionSessionOut: &created
+        var record = VTDecompressionOutputCallbackRecord(
+            decompressionOutputCallback: H264Decoder.outputCallback,
+            decompressionOutputRefCon: Unmanaged.passUnretained(self).toOpaque()
         )
+        let status: OSStatus = withUnsafePointer(to: &record) { recordPointer in
+            VTDecompressionSessionCreate(
+                allocator: kCFAllocatorDefault,
+                formatDescription: format,
+                decoderSpecification: nil,
+                imageBufferAttributes: attributes as CFDictionary,
+                outputCallback: recordPointer,
+                decompressionSessionOut: &created
+            )
+        }
         guard status == noErr, let created else {
             throw DecoderError.sessionCreation(status)
         }

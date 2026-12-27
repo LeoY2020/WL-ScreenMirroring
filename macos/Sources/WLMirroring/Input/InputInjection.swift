@@ -62,12 +62,14 @@ final class InputInjector {
     }
 
     static var hasAccessibilityPermission: Bool {
-        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt: false] as CFDictionary)
+        let options = ["AXTrustedCheckOptionPrompt": false] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
     }
 
     @discardableResult
     static func requestAccessibilityPermission() -> Bool {
-        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt: true] as CFDictionary)
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
     }
 
     func inject(_ event: InputEvent) {
