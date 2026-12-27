@@ -32,10 +32,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use wl_media::Nv12Frame;
 
-/// DWM corner preference attribute (Windows 11).
-const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-const DWMWCP_ROUND: i32 = 2;
-
 #[derive(Debug, Clone)]
 pub struct WindowOptions {
     pub title: String,

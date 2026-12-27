@@ -20,7 +20,7 @@ pub fn nv12_to_bgra(src: &[u8], width: u32, height: u32, dst: &mut Vec<u8>) {
         let out_row = &mut dst[row * w * 4..(row + 1) * w * 4];
         for x in 0..w {
             let y = y_row[x] as i32 - 16;
-            let u = uv_row[(x & !1)] as i32 - 128;
+            let u = uv_row[x & !1] as i32 - 128;
             let v = uv_row[(x & !1) + 1] as i32 - 128;
             // BT.709 limited range -> full range RGB
             let y = (y * 1191) >> 10;

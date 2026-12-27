@@ -13,11 +13,12 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_DESC, DXGI_MODE_ROTATION_IDENTITY,
+};
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_ADAPTER_DESC1, DXGI_OUTPUT_DESC, DXGI_OUTPUT_DESC1,
-    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput6, IDXGIResource,
-    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIResource,
+    DXGI_ADAPTER_DESC1, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTPUT_DESC,
 };
 
 use crate::types::{BgraFrame, MonitorInfo};
@@ -61,10 +62,32 @@ fn enumerate() -> Result<Vec<AdapterOutput>> {
                     let width = (od.DesktopCoordinates.right - od.DesktopCoordinates.left).max(0) as u32;
                     let height = (od.DesktopCoordinates.bottom - od.DesktopCoordinates.top).max(0) as u32;
                     let mut refresh = 60u32;
-                    if let Ok(o6) = output.cast::<IDXGIOutput6>() {
-                        let mut d1 = DXGI_OUTPUT_DESC1::default();
-                        if o6.GetDesc1(&mut d1).is_ok() {
-                            refresh = d1.MonitorFrequencyNumerator / d1.MonitorFrequencyDenominator.max(1);
+                    // 通过显示模式列表取最高刷新率（DXGI_OUTPUT_DESC1 不含刷新率字段）
+                    let mut count = 0u32;
+                    if output
+                        .GetDisplayModeList(DXGI_FORMAT_B8G8R8A8_UNORM, 0, &mut count, ptr::null_mut())
+                        .is_ok()
+                        && count > 0
+                    {
+                        let mut modes = vec![DXGI_MODE_DESC::default(); count as usize];
+                        if output
+                            .GetDisplayModeList(
+                                DXGI_FORMAT_B8G8R8A8_UNORM,
+                                0,
+                                &mut count,
+                                modes.as_mut_ptr(),
+                            )
+                            .is_ok()
+                        {
+                            refresh = modes
+                                .iter()
+                                .take(count as usize)
+                                .map(|m| {
+                                    m.RefreshRate.Numerator / m.RefreshRate.Denominator.max(1)
+                                })
+                                .max()
+                                .unwrap_or(60)
+                                .max(1);
                         }
                     }
                     let name = String::from_utf16_lossy(
@@ -130,7 +153,10 @@ impl MonitorCapture {
                 D3D_DRIVER_TYPE_UNKNOWN,
                 windows::Win32::Foundation::HINSTANCE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                &[D3D_FEATURE_LEVEL_11_0, windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_1],
+                Some(&[
+                    D3D_FEATURE_LEVEL_11_0,
+                    windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_1,
+                ]),
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 Some(&mut level),
