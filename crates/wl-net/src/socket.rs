@@ -59,7 +59,7 @@ impl PacketIo {
     /// 连接蓝牙应急链路（RFCOMM 客户端，显示端使用）。
     #[cfg(windows)]
     pub fn connect_bluetooth(addr: u64) -> io::Result<Self> {
-        let socket = crate::bt::connect(addr)?;
+        let socket = crate::bt::connect_to(addr)?;
         Ok(Self::from_stream(LinkKind::Bluetooth, Box::new(socket)))
     }
 

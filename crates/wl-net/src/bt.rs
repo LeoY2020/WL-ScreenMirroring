@@ -287,7 +287,7 @@ impl Drop for BtListener {
 }
 
 /// 客户端：连到投屏端的固定通道。
-pub fn connect(address: u64) -> io::Result<BtSocket> {
+pub fn connect_to(address: u64) -> io::Result<BtSocket> {
     ensure_winsock();
     let sock = unsafe { socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM) };
     if sock == INVALID_SOCKET {
