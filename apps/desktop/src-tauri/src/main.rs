@@ -103,6 +103,10 @@ struct ViewSettingsDto {
     listen_port: u16,
     auto_accept: bool,
     click_through_outside_content: bool,
+    #[serde(default)]
+    transport: Option<String>,
+    #[serde(default)]
+    bt_peer: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -116,6 +120,7 @@ enum HostEventDto {
     Stats { fps: f32, recv_kbps: u32, rtt_ms: u16, loss_permille: u16, dropped: u32 },
     Error { message: String },
     EncoderInfo { hardware: bool, width: u32, height: u32 },
+    TransportInfo { kind: String, detail: String },
 }
 
 #[derive(Serialize, Clone)]
@@ -207,6 +212,17 @@ fn start_view(state: tauri::State<'_, AppState>, settings: ViewSettingsDto) -> R
         listen_port: settings.listen_port,
         auto_accept: settings.auto_accept,
         click_through_outside_content: settings.click_through_outside_content,
+        transport: match settings.transport.as_deref() {
+            Some("wlan") => TransportChoice::Wlan,
+            Some("bluetooth") => TransportChoice::Bluetooth,
+            _ => TransportChoice::Auto,
+        },
+        bt_peer: settings
+            .bt_peer
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(wl_net::bt::parse_address),
     };
     let viewer = Viewer::start(cfg).map_err(|e| e.to_string())?;
     *guard = Some(viewer);
@@ -288,6 +304,9 @@ fn forward_events(app: tauri::AppHandle) {
                         HostEvent::Error(message) => HostEventDto::Error { message },
                         HostEvent::EncoderInfo { hardware, width, height } => {
                             HostEventDto::EncoderInfo { hardware, width, height }
+                        }
+                        HostEvent::TransportInfo { kind, detail } => {
+                            HostEventDto::TransportInfo { kind, detail }
                         }
                     };
                     let _ = app.emit("wl://host-event", dto);

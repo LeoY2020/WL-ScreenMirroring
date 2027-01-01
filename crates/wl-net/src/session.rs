@@ -10,7 +10,7 @@ use wl_proto::feedback::Feedback;
 use wl_proto::header::flags;
 use wl_proto::input::InputEvent;
 use wl_proto::media::{
-    split_frame, FrameAssembler, MediaChunk, MediaStream, DEFAULT_GROUP_SIZE,
+    split_frame_with, FrameAssembler, MediaChunk, MediaStream, DEFAULT_GROUP_SIZE,
 };
 use wl_proto::{PacketHeader, PacketType, TrafficKeys, TransportCipher, Writer, MAX_DATAGRAM};
 
@@ -27,6 +27,8 @@ pub struct SessionConfig {
     pub frame_cache: usize,
     /// Target video bitrate requested by the sender (kbit/s).
     pub target_kbps: u32,
+    /// 单个媒体分片的最大明文负载（蓝牙 RFCOMM 的 MTU 很小，需要调低）。
+    pub max_chunk_payload: usize,
 }
 
 impl Default for SessionConfig {
@@ -37,6 +39,21 @@ impl Default for SessionConfig {
             max_reliable_tries: 12,
             frame_cache: 24,
             target_kbps: 8_000,
+            max_chunk_payload: wl_proto::media::MAX_CHUNK_PAYLOAD,
+        }
+    }
+}
+
+impl SessionConfig {
+    /// 蓝牙应急链路：RFCOMM 的 L2CAP MTU 通常只有 1 KB 左右，且带宽极低。
+    pub fn bluetooth() -> Self {
+        Self {
+            group_size: 4,
+            max_reliable_tries: 9,
+            frame_cache: 12,
+            target_kbps: 400,
+            max_chunk_payload: 600,
+            ..Self::default()
         }
     }
 }
@@ -205,7 +222,15 @@ impl NetSession {
             MediaStream::Video => PacketType::MediaVideo,
             MediaStream::Audio => PacketType::MediaAudio,
         };
-        let chunks = split_frame(stream, codec, frame_id, keyframe, data, self.cfg.group_size);
+        let chunks = split_frame_with(
+            stream,
+            codec,
+            frame_id,
+            keyframe,
+            data,
+            self.cfg.group_size,
+            self.cfg.max_chunk_payload,
+        );
         for chunk in &chunks {
             self.transmit_chunk(ptype, chunk, false)?;
         }

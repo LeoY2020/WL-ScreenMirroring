@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use log::{debug, info, warn};
 use wl_media::{bgra_to_nv12_cpu, EncoderConfig, MfEncoder, Nv12Frame, VideoCodec};
-use wl_net::{perform_handshake, HandshakeConfig, NetSession, PacketIo};
+use wl_net::{perform_handshake, HandshakeConfig, LinkKind, NetSession, PacketIo, SessionConfig};
 use wl_proto::control::{ControlMessage, VideoConfig, WindowInfo as ProtoWindowInfo};
 use wl_proto::handshake::{caps, role};
 use wl_proto::media::MediaStream;
 use wl_proto::Identity;
 
 use crate::input::{inject, InjectTarget};
-use crate::settings::{CaptureMode, HostSettings};
+use crate::settings::{CaptureMode, HostSettings, Quality, TransportChoice};
 
 #[derive(Debug, Clone)]
 pub enum HostCommand {
@@ -34,6 +34,8 @@ pub enum HostEvent {
     Stats(HostStats),
     Error(String),
     EncoderInfo { hardware: bool, width: u32, height: u32 },
+    /// 实际生效的链路：`"wlan"` 或 `"bluetooth"`。
+    TransportInfo { kind: String, detail: String },
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -95,6 +97,31 @@ impl Drop for Host {
     }
 }
 
+/// 打开蓝牙应急链路（投屏端监听）。失败时返回 `None`，由调用方重试。
+#[cfg(windows)]
+fn open_bluetooth_host(evt: &Sender<HostEvent>) -> Option<(PacketIo, LinkKind)> {
+    info!("等待显示端通过蓝牙射频通道连接（最多 20 秒）");
+    match PacketIo::listen_bluetooth(Duration::from_secs(20)) {
+        Ok(Some((io, addr))) => {
+            info!("蓝牙链路已建立，对端 {}", wl_net::bt::format_address(addr));
+            Some((io, LinkKind::Bluetooth))
+        }
+        Ok(None) => None,
+        Err(e) => {
+            let _ = evt.send(HostEvent::Error(format!("蓝牙通道监听失败：{e}")));
+            thread::sleep(Duration::from_secs(2));
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn open_bluetooth_host(evt: &Sender<HostEvent>) -> Option<(PacketIo, LinkKind)> {
+    let _ = evt.send(HostEvent::Error("当前平台不支持蓝牙投屏链路".into()));
+    thread::sleep(Duration::from_secs(2));
+    None
+}
+
 fn net_loop(
     mut settings: HostSettings,
     identity: Identity,
@@ -103,23 +130,39 @@ fn net_loop(
     stop: Arc<AtomicBool>,
 ) {
     let port = settings.listen_port;
+    // WLAN 连续失败后，自动模式会切到蓝牙应急链路重试。
+    let mut udp_failures = 0u32;
     while !stop.load(Ordering::SeqCst) {
-        let mut io = match PacketIo::bind(&format!("0.0.0.0:{port}")) {
-            Ok(io) => io,
-            Err(e) => {
-                let _ = evt.send(HostEvent::Error(format!("绑定端口 {port} 失败: {e}")));
-                thread::sleep(Duration::from_secs(2));
-                continue;
-            }
+        let use_bluetooth = match settings.transport {
+            TransportChoice::Bluetooth => true,
+            TransportChoice::Wlan => false,
+            TransportChoice::Auto => udp_failures >= 6,
         };
-        // Broadcast until the receiver answers, then talk to it directly.
-        let target = settings
-            .target_addr
-            .clone()
-            .unwrap_or_else(|| format!("255.255.255.255:{port}"));
-        if let Ok(addr) = target.parse() {
-            io.set_peer(addr);
-        }
+
+        let (mut io, link_kind) = if use_bluetooth {
+            match open_bluetooth_host(&evt) {
+                Some(io) => io,
+                None => continue,
+            }
+        } else {
+            let io = match PacketIo::bind(&format!("0.0.0.0:{port}")) {
+                Ok(io) => io,
+                Err(e) => {
+                    let _ = evt.send(HostEvent::Error(format!("绑定端口 {port} 失败: {e}")));
+                    thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+            };
+            // Broadcast until the receiver answers, then talk to it directly.
+            let target = settings
+                .target_addr
+                .clone()
+                .unwrap_or_else(|| format!("255.255.255.255:{port}"));
+            if let Ok(addr) = target.parse() {
+                io.set_peer(addr);
+            }
+            (io, LinkKind::Udp)
+        };
         let _ = evt.send(HostEvent::Listening { port });
 
         let cfg = HandshakeConfig {
@@ -132,7 +175,11 @@ fn net_loop(
                 | caps::UHD_4K,
             device_name: settings.device_name.clone(),
             preferred_transport: settings.transport.wire_id(),
-            timeout: Duration::from_secs(3),
+            timeout: if link_kind.is_stream() {
+                Duration::from_secs(10)
+            } else {
+                Duration::from_secs(3)
+            },
             trusted_peers: Vec::new(),
         };
 
@@ -140,10 +187,38 @@ fn net_loop(
             Ok(hs) => hs,
             Err(e) => {
                 debug!("未找到显示端: {e}");
-                thread::sleep(Duration::from_millis(500));
+                if link_kind.is_stream() {
+                    // 蓝牙链路上握手失败，直接重来（不再等待）。
+                    thread::sleep(Duration::from_millis(300));
+                } else {
+                    udp_failures = udp_failures.saturating_add(1);
+                    thread::sleep(Duration::from_millis(500));
+                }
                 continue;
             }
         };
+        udp_failures = 0;
+        // 蓝牙应急链路：自动降码率、降帧率、降分辨率，并告知界面。
+        let emergency = link_kind.is_stream();
+        if emergency {
+            settings.quality = Quality::Smooth;
+            settings.bitrate_kbps = 400;
+            settings.fps = 10;
+            settings.scale_permille = 500;
+            info!("蓝牙应急链路已建立，自动切换为 400 kbps / 10 fps / 半分辨率");
+            let _ = evt.send(HostEvent::TransportInfo {
+                kind: "bluetooth".into(),
+                detail: format!(
+                    "蓝牙应急链路已连接（{}），画质已自动降到 400 kbps / 10 fps / 半分辨率",
+                    hs.peer.name
+                ),
+            });
+        } else {
+            let _ = evt.send(HostEvent::TransportInfo {
+                kind: "wlan".into(),
+                detail: format!("WLAN 链路：{}", hs.peer.addr),
+            });
+        }
         let peer_addr = hs.peer.addr.to_string();
         info!("已连接 {}", hs.peer.name);
         let _ = evt.send(HostEvent::Connected {
@@ -176,7 +251,24 @@ fn net_loop(
             })
             .ok();
 
-        let mut session = NetSession::new(hs.io, hs.keys, hs.session, Default::default());
+        let session_cfg = if emergency { SessionConfig::bluetooth() } else { SessionConfig::default() };
+        let mut session = NetSession::new(hs.io, hs.keys, hs.session, session_cfg);
+        // 建立会话后先把当前编码参数与投屏方式推给显示端。
+        let _ = session.send_control(ControlMessage::VideoConfig(VideoConfig {
+            preset: settings.quality.wire_id(),
+            max_bitrate_kbps: settings.bitrate_kbps,
+            max_fps: settings.fps,
+            scale_permille: settings.scale_permille,
+            codec: 0,
+        }));
+        let _ = session.send_control(ControlMessage::ReverseControl {
+            enabled: settings.allow_reverse_control,
+        });
+        let _ = session.send_control(ControlMessage::SetMode {
+            mode: settings.mode.wire_id(),
+            window_id: settings.window_hwnd,
+            display_index: settings.monitor_index as u8,
+        });
         let mut last_stats = Instant::now();
         let mut last_sync = Instant::now() - Duration::from_secs(5);
         let mut last_dims: Option<(u32, u32)> = None;

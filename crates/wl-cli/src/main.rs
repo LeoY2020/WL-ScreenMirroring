@@ -49,7 +49,7 @@ fn flag_value(args: &[String], name: &str) -> Option<String> {
 }
 
 fn run_host() -> Result<()> {
-    use wl_core::{CaptureMode, HostCommand, HostSettings, Quality};
+    use wl_core::{CaptureMode, HostCommand, HostSettings, Quality, TransportChoice};
 
     let args: Vec<String> = std::env::args().collect();
     let mut settings = HostSettings::default();
@@ -58,6 +58,13 @@ fn run_host() -> Result<()> {
     }
     if let Some(target) = flag_value(&args, "--target") {
         settings.target_addr = Some(target);
+    }
+    if let Some(transport) = flag_value(&args, "--transport") {
+        settings.transport = match transport.as_str() {
+            "wlan" => TransportChoice::Wlan,
+            "bt" | "bluetooth" => TransportChoice::Bluetooth,
+            _ => TransportChoice::Auto,
+        };
     }
     if let Some(monitor) = flag_value(&args, "--monitor") {
         settings.monitor_index = monitor.parse().context("--monitor")?;
@@ -104,7 +111,24 @@ fn run_view() -> Result<()> {
     if let Some(port) = flag_value(&args, "--port") {
         settings.listen_port = port.parse().context("--port")?;
     }
-    println!("显示端启动：监听 {}", settings.listen_port);
+    if let Some(transport) = flag_value(&args, "--transport") {
+        settings.transport = match transport.as_str() {
+            "wlan" => wl_core::TransportChoice::Wlan,
+            "bt" | "bluetooth" => wl_core::TransportChoice::Bluetooth,
+            _ => wl_core::TransportChoice::Auto,
+        };
+    }
+    if let Some(peer) = flag_value(&args, "--bt-peer") {
+        settings.bt_peer = wl_net::bt::parse_address(&peer);
+        if settings.bt_peer.is_none() {
+            bail!("--bt-peer 需要形如 AA:BB:CC:DD:EE:FF 的蓝牙地址");
+        }
+    }
+    println!(
+        "显示端启动：链路 {}，监听 {}",
+        settings.transport.label(),
+        settings.listen_port
+    );
     let mut viewer = Viewer::start(settings)?;
     loop {
         if let Some(ev) = viewer.try_recv() {
@@ -115,10 +139,39 @@ fn run_view() -> Result<()> {
 }
 
 fn selftest() -> Result<()> {
+    selftest_mode("UDP 回环", false)?;
+    selftest_mode("流式链路（蓝牙模拟）", true)?;
+    Ok(())
+}
+
+/// `stream = true` 时用 TCP 回环模拟蓝牙 RFCOMM 字节流，验证长度前缀分帧链路。
+fn selftest_mode(label: &str, stream: bool) -> Result<()> {
     let started = Instant::now();
-    let receiver_io = PacketIo::bind("127.0.0.1:0").context("bind receiver")?;
-    let receiver_addr = receiver_io.local_addr()?;
-    println!("回环地址: {receiver_addr}");
+    println!("—— 自检：{label} ——");
+
+    let (receiver_io, mut sender_io) = if stream {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").context("bind tcp")?;
+        let addr = listener.local_addr()?;
+        let client = std::net::TcpStream::connect(addr).context("tcp connect")?;
+        let (server, _) = listener.accept().context("tcp accept")?;
+        client.set_nonblocking(true)?;
+        server.set_nonblocking(true)?;
+        (
+            PacketIo::from_stream(wl_net::LinkKind::Stream, Box::new(server)),
+            PacketIo::from_stream(wl_net::LinkKind::Stream, Box::new(client)),
+        )
+    } else {
+        let receiver_io = PacketIo::bind("127.0.0.1:0").context("bind receiver")?;
+        let mut sender_io = PacketIo::bind("127.0.0.1:0")?;
+        sender_io.set_peer(receiver_io.local_addr()?);
+        (receiver_io, sender_io)
+    };
+
+    let session_cfg = if stream {
+        SessionConfig { group_size: 4, max_chunk_payload: 600, ..SessionConfig::default() }
+    } else {
+        SessionConfig::default()
+    };
 
     let receiver_identity = Identity::generate();
     let sender_identity = Identity::generate();
@@ -139,7 +192,7 @@ fn selftest() -> Result<()> {
                 println!("[显示端] 配对请求来自 {:?}，配对码 {}", peer.name, peer.sas);
                 true
             })?;
-            let mut session = NetSession::new(hs.io, hs.keys, hs.session, SessionConfig::default());
+            let mut session = NetSession::new(hs.io, hs.keys, hs.session, session_cfg);
             let mut controls = Vec::new();
             let mut frames = Vec::new();
             let mut inputs = 0usize;
@@ -190,8 +243,6 @@ fn selftest() -> Result<()> {
 
     thread::sleep(Duration::from_millis(30));
 
-    let mut sender_io = PacketIo::bind("127.0.0.1:0")?;
-    sender_io.set_peer(receiver_addr);
     let cfg = HandshakeConfig {
         role: wl_proto::handshake::role::SENDER,
         caps: caps::HARDWARE_H264 | caps::WINDOW_MODE | caps::INPUT_INJECTION,
@@ -202,7 +253,7 @@ fn selftest() -> Result<()> {
     };
     let hs = perform_handshake(sender_io, &sender_identity, &cfg, &|_| true)?;
     println!("[投屏端] 与 {} 建立会话，配对码 {}", hs.peer.name, hs.peer.sas);
-    let mut session = NetSession::new(hs.io, hs.keys, hs.session, SessionConfig::default());
+    let mut session = NetSession::new(hs.io, hs.keys, hs.session, session_cfg);
 
     let mut payloads = Vec::new();
     session.send_control(ControlMessage::VideoConfig(VideoConfig::for_preset(quality_preset::SHARP)))?;
@@ -250,7 +301,7 @@ fn selftest() -> Result<()> {
     }
     let stats = session.stats();
     println!(
-        "自检通过：{} 帧、{} 条控制消息、耗时 {:?}、RTT {} ms",
+        "[{label}] 自检通过：{} 帧、{} 条控制消息、耗时 {:?}、RTT {} ms",
         report.frames.len(),
         report.controls.len(),
         started.elapsed(),

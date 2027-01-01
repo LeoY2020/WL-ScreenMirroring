@@ -136,6 +136,10 @@ pub struct ViewSettings {
     pub auto_accept: bool,
     /// Show the stream in a window shaped to the content (window mode).
     pub click_through_outside_content: bool,
+    /// 期望的接收链路：WLAN / 蓝牙 / 自动（WLAN 失败后退到蓝牙）。
+    pub transport: TransportChoice,
+    /// 蓝牙应急链路下投屏端的蓝牙地址（`AA:BB:CC:DD:EE:FF` 解析成 u64）。
+    pub bt_peer: Option<u64>,
 }
 
 impl Default for ViewSettings {
@@ -145,6 +149,8 @@ impl Default for ViewSettings {
             listen_port: 47800,
             auto_accept: false,
             click_through_outside_content: true,
+            transport: TransportChoice::Auto,
+            bt_peer: None,
         }
     }
 }

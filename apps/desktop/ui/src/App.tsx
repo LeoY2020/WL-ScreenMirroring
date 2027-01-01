@@ -99,6 +99,10 @@ export default function App() {
         case "EncoderInfo":
           setEncoder(`${p.hardware ? "硬件" : "软件"}编码 · ${p.width}×${p.height}`);
           break;
+        case "TransportInfo":
+          setLinkInfo(p.detail);
+          setHostStatus(p.kind === "bluetooth" ? "已连接（蓝牙应急链路）" : "已连接");
+          break;
         case "Error":
           setHostStatus(`错误：${p.message}`);
           break;
@@ -139,6 +143,8 @@ export default function App() {
   }, []);
 
   const [viewShowing, setViewShowing] = useState(false);
+  const [btPeer, setBtPeer] = useState("");
+  const [linkInfo, setLinkInfo] = useState("");
 
   const hostSettings = useMemo(
     () => ({
@@ -173,6 +179,7 @@ export default function App() {
     await invoke("stop_host").catch(() => {});
     setHostRunning(false);
     setPeer(null);
+    setLinkInfo("");
     setHostStatus("未开始");
   }
 
@@ -197,7 +204,13 @@ export default function App() {
   async function startView() {
     try {
       await invoke("start_view", {
-        settings: { listenPort: port, autoAccept: false, clickThroughOutsideContent: true },
+        settings: {
+          listenPort: port,
+          autoAccept: false,
+          clickThroughOutsideContent: true,
+          transport,
+          btPeer: btPeer.trim() ? btPeer.trim() : null,
+        },
       });
       setViewRunning(true);
       setViewShowing(true);
@@ -428,6 +441,7 @@ export default function App() {
                   )}
                   {peer && <span className="badge ok">{peer}</span>}
                 </div>
+                {linkInfo && <p className="sub">{linkInfo}</p>}
                 <div className="metrics">
                   <div>
                     <span>{stats.fps.toFixed(0)}</span>
@@ -457,6 +471,31 @@ export default function App() {
               <div className="field">
                 <label>监听端口</label>
                 <input type="number" value={port} onChange={(e) => setPort(Number(e.target.value))} />
+              </div>
+              <div className="field">
+                <label>接收链路</label>
+                <div className="segmented">
+                  {(["wlan", "bluetooth", "auto"] as Transport[]).map((t) => (
+                    <button
+                      key={t}
+                      className={transport === t ? "seg active" : "seg"}
+                      onClick={() => setTransport(t)}
+                    >
+                      {t === "wlan" ? "WLAN" : t === "bluetooth" ? "蓝牙（应急）" : "自动"}
+                    </button>
+                  ))}
+                </div>
+                <p className="sub">
+                  蓝牙用于 WLAN 不可用时应急：投屏端会监听蓝牙射频通道，这里需要填写投屏端的蓝牙地址。
+                </p>
+              </div>
+              <div className="field">
+                <label>投屏端蓝牙地址（可选，自动/蓝牙模式使用）</label>
+                <input
+                  placeholder="AA:BB:CC:DD:EE:FF"
+                  value={btPeer}
+                  onChange={(e) => setBtPeer(e.target.value)}
+                />
               </div>
               {pairing && (
                 <div className="pairing">

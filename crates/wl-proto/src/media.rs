@@ -124,17 +124,32 @@ pub fn split_frame(
     frame: &[u8],
     group_size: u16,
 ) -> Vec<MediaChunk> {
+    split_frame_with(stream, codec, frame_id, keyframe, frame, group_size, MAX_CHUNK_PAYLOAD)
+}
+
+/// Like [`split_frame`] but with an explicit chunk payload ceiling, used by
+/// transports with a small MTU (Bluetooth RFCOMM).
+pub fn split_frame_with(
+    stream: MediaStream,
+    codec: u8,
+    frame_id: u32,
+    keyframe: bool,
+    frame: &[u8],
+    group_size: u16,
+    max_payload: usize,
+) -> Vec<MediaChunk> {
     if frame.is_empty() {
         return Vec::new();
     }
+    let max_payload = max_payload.clamp(1, MAX_CHUNK_PAYLOAD);
     let group_size = group_size.max(1) as usize;
-    let data_count = frame.len().div_ceil(MAX_CHUNK_PAYLOAD);
+    let data_count = frame.len().div_ceil(max_payload);
     // One parity chunk per group, never more than 64 to bound overhead.
     let parity_count = (data_count.div_ceil(group_size)).min(64);
     let chunk_count = data_count + parity_count;
     let mut out = Vec::with_capacity(chunk_count);
 
-    for (i, part) in frame.chunks(MAX_CHUNK_PAYLOAD).enumerate() {
+    for (i, part) in frame.chunks(max_payload).enumerate() {
         out.push(MediaChunk {
             stream,
             codec,
@@ -156,9 +171,9 @@ pub fn split_frame(
         if start >= end {
             break;
         }
-        let mut parity = vec![0u8; MAX_CHUNK_PAYLOAD];
+        let mut parity = vec![0u8; max_payload];
         for i in start..end {
-            let chunk = frame.chunks(MAX_CHUNK_PAYLOAD).nth(i).unwrap_or(&[]);
+            let chunk = frame.chunks(max_payload).nth(i).unwrap_or(&[]);
             for (p, b) in parity.iter_mut().zip(chunk.iter()) {
                 *p ^= *b;
             }

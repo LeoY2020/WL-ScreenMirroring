@@ -68,6 +68,17 @@ impl VideoConfig {
         let (bitrate, fps, scale) = quality_preset::defaults(preset);
         Self { preset, max_bitrate_kbps: bitrate, max_fps: fps, scale_permille: scale, codec: 0 }
     }
+
+    /// 蓝牙应急链路：带宽只有几百 kbit/s，压到 480p 级别、低帧率。
+    pub fn for_emergency() -> Self {
+        Self {
+            preset: quality_preset::SMOOTH,
+            max_bitrate_kbps: 400,
+            max_fps: 10,
+            scale_permille: 500,
+            codec: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

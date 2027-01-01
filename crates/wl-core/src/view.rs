@@ -9,13 +9,15 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use log::{info, warn};
 use wl_media::MfDecoder;
-use wl_net::{perform_handshake, HandshakeConfig, NetSession, PacketIo};
+use wl_net::{
+    perform_handshake, HandshakeConfig, LinkKind, NetSession, PacketIo, SessionConfig,
+};
 use wl_proto::control::ControlMessage;
 use wl_proto::handshake::{caps, role};
 use wl_proto::input::InputEvent;
 use wl_proto::Identity;
 
-use crate::settings::ViewSettings;
+use crate::settings::{TransportChoice, ViewSettings};
 
 #[derive(Debug, Clone)]
 pub enum ViewCommand {
@@ -97,13 +99,6 @@ fn run_view(
     stop: Arc<AtomicBool>,
 ) {
     let port = settings.listen_port;
-    let io = match PacketIo::bind(&format!("0.0.0.0:{port}")) {
-        Ok(io) => io,
-        Err(e) => {
-            let _ = evt.send(ViewEvent::Error(format!("绑定端口 {port} 失败: {e}")));
-            return;
-        }
-    };
     let _ = evt.send(ViewEvent::Listening { port });
 
     let auto = settings.auto_accept;
@@ -135,22 +130,67 @@ fn run_view(
         false
     };
 
-    let cfg = HandshakeConfig {
-        role: role::RECEIVER,
-        caps: caps::HARDWARE_H264 | caps::WINDOW_MODE | caps::INPUT_INJECTION | caps::UHD_4K,
-        device_name: settings.device_name.clone(),
-        preferred_transport: 0,
-        timeout: Duration::from_secs(15),
-        trusted_peers: Vec::new(),
-    };
-    let hs = match perform_handshake(io, &identity, &cfg, &confirm) {
-        Ok(hs) => hs,
-        Err(e) => {
-            let _ = evt.send(ViewEvent::Closed { reason: format!("配对失败: {e}") });
+    // 自动模式下先试 WLAN，找不到投屏端再退到蓝牙应急链路。
+    let mut attempt = 0u32;
+    let (hs, link_kind) = 'connect: loop {
+        if stop.load(Ordering::SeqCst) {
             return;
+        }
+        attempt += 1;
+        let use_bluetooth = match settings.transport {
+            TransportChoice::Bluetooth => true,
+            TransportChoice::Wlan => false,
+            TransportChoice::Auto => attempt > 3 && settings.bt_peer.is_some(),
+        };
+        let (io, link_kind) = if use_bluetooth {
+            if settings.bt_peer.is_none() {
+                let _ = evt.send(ViewEvent::Error(
+                    "蓝牙投屏需要先填写投屏端的蓝牙地址（形如 AA:BB:CC:DD:EE:FF）".into(),
+                ));
+                return;
+            }
+            match open_bluetooth_view(&evt, settings.bt_peer) {
+                Some(link) => link,
+                None => continue 'connect,
+            }
+        } else {
+            match PacketIo::bind(&format!("0.0.0.0:{port}")) {
+                Ok(io) => (io, LinkKind::Udp),
+                Err(e) => {
+                    let _ = evt.send(ViewEvent::Error(format!("绑定端口 {port} 失败: {e}")));
+                    return;
+                }
+            }
+        };
+
+        let cfg = HandshakeConfig {
+            role: role::RECEIVER,
+            caps: caps::HARDWARE_H264 | caps::WINDOW_MODE | caps::INPUT_INJECTION | caps::UHD_4K,
+            device_name: settings.device_name.clone(),
+            preferred_transport: settings.transport.wire_id(),
+            timeout: Duration::from_secs(15),
+            trusted_peers: Vec::new(),
+        };
+        match perform_handshake(io, &identity, &cfg, &confirm) {
+            Ok(hs) => break 'connect (hs, link_kind),
+            Err(e) => {
+                if link_kind.is_stream() {
+                    let _ = evt.send(ViewEvent::Error(format!("蓝牙链路上配对失败: {e}")));
+                    continue 'connect;
+                }
+                if settings.transport == TransportChoice::Auto && settings.bt_peer.is_some() {
+                    // WLAN 上没等到投屏端，下一轮改用蓝牙。
+                    continue 'connect;
+                }
+                let _ = evt.send(ViewEvent::Closed { reason: format!("配对失败: {e}") });
+                return;
+            }
         }
     };
     let peer_addr = hs.peer.addr.to_string();
+    if link_kind.is_stream() {
+        info!("已通过蓝牙应急链路连接投屏端 {}", hs.peer.name);
+    }
     info!("已连接投屏端 {}", hs.peer.name);
     let _ = evt.send(ViewEvent::Connected { peer_name: hs.peer.name.clone(), peer_addr });
 
@@ -175,7 +215,12 @@ fn run_view(
         }
     };
 
-    let mut session = NetSession::new(hs.io, hs.keys, hs.session, Default::default());
+    let mut session = NetSession::new(
+        hs.io,
+        hs.keys,
+        hs.session,
+        if link_kind.is_stream() { SessionConfig::bluetooth() } else { SessionConfig::default() },
+    );
     let mut decoder: Option<MfDecoder> = None;
     let mut desired_dims = (0u32, 0u32);
     let mut reverse_control = false;
@@ -305,4 +350,24 @@ fn run_view(
         }
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// 作为 RFCOMM 客户端连接投屏端的蓝牙应急链路。
+#[cfg(windows)]
+fn open_bluetooth_view(evt: &Sender<ViewEvent>, peer: Option<u64>) -> Option<(PacketIo, LinkKind)> {
+    let Some(addr) = peer else { return None };
+    info!("正在通过蓝牙连接投屏端 {}", wl_net::bt::format_address(addr));
+    match PacketIo::connect_bluetooth(addr) {
+        Ok(io) => Some((io, LinkKind::Bluetooth)),
+        Err(e) => {
+            let _ = evt.send(ViewEvent::Error(format!("蓝牙连接失败：{e}")));
+            thread::sleep(Duration::from_secs(1));
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn open_bluetooth_view(_evt: &Sender<ViewEvent>, _peer: Option<u64>) -> Option<(PacketIo, LinkKind)> {
+    None
 }
